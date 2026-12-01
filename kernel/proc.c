@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "pinfo.h"
 
 struct cpu cpus[NCPU];
 
@@ -700,4 +701,39 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+int
+getprocs(uint64 buf, int max)
+{
+  struct proc *p;
+  struct pinfo tmp[NPROC];
+  int count = 0;
+
+  if(max == 0)
+    return 0;
+
+  // مرحله ۱: جمع‌آوری اطلاعات در آرایه موقت با رعایت ترتیب قفل‌ها
+  acquire(&wait_lock);
+  for(p = proc; p < &proc[NPROC] && count < max; p++) {
+    acquire(&p->lock);
+    if(p->state != UNUSED) {
+      tmp[count].pid = p->pid;
+      tmp[count].ppid = p->parent ? p->parent->pid : 0;
+      tmp[count].state = p->state;
+      tmp[count].sz = p->sz;
+      safestrcpy(tmp[count].name, p->name, sizeof(tmp[count].name));
+      count++;
+    }
+    release(&p->lock);
+  }
+  release(&wait_lock);
+
+  // مرحله ۲: کپی امن اطلاعات از هسته به فضای کاربر پس از آزاد کردن قفل‌ها
+  if(count > 0) {
+    if(copyout(myproc()->pagetable, myproc()->sz, buf, (char *)tmp, count * sizeof(struct pinfo)) < 0)
+      return -1;
+  }
+
+  return count;
 }
