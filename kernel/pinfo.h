@@ -4,11 +4,11 @@
 #include "types.h"
 
 struct pinfo {
-  int pid;        // شناسه فرآیند
-  int ppid;       // شناسه فرآیند والد
-  int state;      // وضعیت فرآیند (به صورت عددی)
-  uint64 sz;      // حجم حافظه اشغال شده (به بایت)
-  char name[16];  // نام فرآیند
+  int pid;      
+  int ppid;       
+  int state;     
+  uint64 sz;    
+  char name[16];  
 };
 
 #endif

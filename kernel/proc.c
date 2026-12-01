@@ -713,7 +713,6 @@ getprocs(uint64 buf, int max)
   if(max == 0)
     return 0;
 
-  // مرحله ۱: جمع‌آوری اطلاعات در آرایه موقت با رعایت ترتیب قفل‌ها
   acquire(&wait_lock);
   for(p = proc; p < &proc[NPROC] && count < max; p++) {
     acquire(&p->lock);
@@ -729,7 +728,7 @@ getprocs(uint64 buf, int max)
   }
   release(&wait_lock);
 
-  // مرحله ۲: کپی امن اطلاعات از هسته به فضای کاربر پس از آزاد کردن قفل‌ها
+  
   if(count > 0) {
     if(copyout(myproc()->pagetable, myproc()->sz, buf, (char *)tmp, count * sizeof(struct pinfo)) < 0)
       return -1;
