@@ -124,6 +124,12 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
+  p->queue = (p->pid == 1 || p->pid == 2) ? 0 : 2;
+  p->enter_tick = ticks;
+  p->wait_ticks = 0;
+  p->burst_time = 2;
+  p->confidence = 50;
+  p->quantum_ticks = 0;
   p->state = USED;
 
   // Allocate a trapframe page.
@@ -426,6 +432,41 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
+
+#ifdef SCHEDULER_MLFQ
+static uint64 lcg_seed = 123456789;
+static int last_rr_idx = 0;
+
+static int
+lcg_rand(void)
+{
+  lcg_seed = (1664525ULL * lcg_seed + 1013904223ULL) & 0xFFFFFFFFULL;
+  return (int)(lcg_seed % 100);
+}
+
+void
+update_mlfq_ticks(void)
+{
+  struct proc *p;
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if(p->state == RUNNABLE) {
+      p->wait_ticks++;
+      if(p->queue == 2 && p->wait_ticks >= AGING_THRESHOLD) {
+        p->queue = 1;
+        p->wait_ticks = 0;
+        p->enter_tick = ticks;
+      } else if(p->queue == 1 && p->wait_ticks >= AGING_THRESHOLD) {
+        p->queue = 0;
+        p->wait_ticks = 0;
+        p->enter_tick = ticks;
+      }
+    }
+    release(&p->lock);
+  }
+}
+#endif
+
 void
 scheduler(void)
 {
@@ -433,42 +474,125 @@ scheduler(void)
   struct cpu *c = mycpu();
 
   c->proc = 0;
-  for (;;) {
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
+  for(;;){
     intr_on();
     intr_off();
 
-    int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
+  #ifdef SCHEDULER_MLFQ
+      int found = 0;
+      struct proc *chosen = 0;
 
-        // Don't re-enable interrupts on release.
+      for(int i = 0; i < NPROC; i++) {
+        int idx = (last_rr_idx + 1 + i) % NPROC;
+        p = &proc[idx];
+        acquire(&p->lock);
+        if(p->state == RUNNABLE && p->queue == 0) {
+          last_rr_idx = idx;
+          chosen = p; 
+          break;
+        }
+        release(&p->lock);
+      }
+
+      if(!chosen) {
+        int candidates[NPROC];
+        int ncand = 0;
+
+        for(int i = 0; i < NPROC; i++) {
+          p = &proc[i];
+          acquire(&p->lock);
+          if(p->state == RUNNABLE && p->queue == 1) {
+            candidates[ncand++] = i;
+          }
+          release(&p->lock);
+        }
+
+        for(int i = 0; i < ncand - 1; i++) {
+          for(int j = i + 1; j < ncand; j++) {
+            if(proc[candidates[j]].burst_time < proc[candidates[i]].burst_time) {
+              int tmp = candidates[i];
+              candidates[i] = candidates[j];
+              candidates[j] = tmp;
+            }
+          }
+        }
+
+        for(int i = 0; i < ncand; i++) {
+          p = &proc[candidates[i]];
+          acquire(&p->lock);
+          if(p->state == RUNNABLE && p->queue == 1) {
+            if(i == ncand - 1 || lcg_rand() <= p->confidence) {
+              chosen = p;
+              break;
+            }
+          }
+          release(&p->lock);
+        }
+      }
+
+      if(!chosen) {
+        int best_idx = -1;
+        uint best_tick = 0xFFFFFFFF;
+
+        for(int i = 0; i < NPROC; i++) {
+          p = &proc[i];
+          acquire(&p->lock);
+          if(p->state == RUNNABLE && p->queue == 2) {
+            if(best_idx == -1 || p->enter_tick < best_tick) {
+              best_tick = p->enter_tick;
+              best_idx = i;
+            }
+          }
+          release(&p->lock);
+        }
+
+        if(best_idx != -1) {
+          p = &proc[best_idx];
+          acquire(&p->lock);
+          if(p->state == RUNNABLE && p->queue == 2) {
+            chosen = p;
+          } else {
+            release(&p->lock);
+          }
+        }
+      }
+
+      if(chosen) {
+        chosen->state = RUNNING;
+        chosen->wait_ticks = 0;
+        chosen->quantum_ticks = 0;
+        c->proc = chosen;
+        swtch(&c->context, &chosen->context);
         mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
         c->proc = 0;
         found = 1;
+        release(&chosen->lock);
       }
-      release(&p->lock);
+
+      if(found == 0) {
+        asm volatile("wfi");
+      }
+  #else
+      int found = 0;
+      for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if(p->state == RUNNABLE) {
+          p->state = RUNNING;
+          c->proc = p;
+          swtch(&c->context, &p->context);
+          mycpu()->intena = 0;
+          c->proc = 0;
+          found = 1;
+        }
+        release(&p->lock);
+      }
+      if(found == 0) {
+        asm volatile("wfi");
+      }
+  #endif
     }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
-      asm volatile("wfi");
-    }
-  }
 }
+
 
 // Switch to scheduler.  Must hold only p->lock
 // and have changed proc->state. Saves and restores
@@ -504,6 +628,8 @@ yield(void)
   struct proc *p = myproc();
   acquire(&p->lock);
   p->state = RUNNABLE;
+  p->wait_ticks = 0;
+  p->enter_tick = ticks;
   sched();
   release(&p->lock);
 }
@@ -589,6 +715,8 @@ wakeup(void *chan)
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
         p->state = RUNNABLE;
+        p->wait_ticks = 0;
+        p->enter_tick = ticks;
       }
     }
     release(&p->lock);
@@ -722,6 +850,10 @@ getprocs(uint64 buf, int max)
       tmp[count].state = p->state;
       tmp[count].sz = p->sz;
       safestrcpy(tmp[count].name, p->name, sizeof(tmp[count].name));
+      tmp[count].queue = p->queue;
+      tmp[count].wait_ticks = p->wait_ticks;
+      tmp[count].burst_time = p->burst_time;
+      tmp[count].confidence = p->confidence;
       count++;
     }
     release(&p->lock);

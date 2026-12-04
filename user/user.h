@@ -28,6 +28,7 @@ int uptime(void);
 int sync(void);
 int getprocs(struct pinfo *buf, int max);
 int getprocs(struct pinfo*, int);
+int setsjf(int burst, int conf);
 
 // ulib.c
 int stat(const char *, struct stat *);

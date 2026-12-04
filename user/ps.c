@@ -23,14 +23,18 @@ main(int argc, char *argv[])
     exit(1);
   }
 
-  printf("PID\tPPID\tSTATE\t\tSIZE\tNAME\n");
+printf("PID\tPPID\tSTATE\t\tSIZE\tQ\tWAIT\tBURST\tCONF\tNAME\n");
   for(int i = 0; i < n; i++) {
     char *st = (procs[i].state >= 0 && procs[i].state <= 5) ? states[procs[i].state] : "UNKNOWN";
-    printf("%d\t%d\t%s\t%d\t%s\n",
+    printf("%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%s\n",
            procs[i].pid,
            procs[i].ppid,
            st,
            (int)procs[i].sz,
+           procs[i].queue,
+           procs[i].wait_ticks,
+           procs[i].burst_time,
+           procs[i].confidence,
            procs[i].name);
   }
 

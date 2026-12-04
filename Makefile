@@ -153,6 +153,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_ps\
 	$U/_testprocs\
+	$U/_mlfqtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
@@ -205,3 +206,6 @@ check-qemu-version:
 .PHONY: fmt
 fmt:
 	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
+
+SCHEDULER ?= RR
+CFLAGS += -DSCHEDULER_$(SCHEDULER)

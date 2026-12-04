@@ -82,11 +82,25 @@ usertrap(void)
     kexit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
+  if(which_dev == 2) {
+  #ifdef SCHEDULER_MLFQ
+    struct proc *p = myproc();
+    if(p != 0 && p->state == RUNNING) {
+      if(p->queue == 0) {
+        p->quantum_ticks++;
+        if(p->quantum_ticks >= RR_QUANTUM) {
+          p->quantum_ticks = 0;
+          yield();
+        }
+      } else if(p->queue == 1) {
+        yield();
+      }
+    }
+  #else
     yield();
-
+  #endif
+  }
   prepare_return();
-
   // the user page table to switch to, for trampoline.S
   uint64 satp = MAKE_SATP(p->pagetable);
 
@@ -171,6 +185,9 @@ clockintr()
     ticks++;
     wakeup(&ticks);
     release(&tickslock);
+    #ifdef SCHEDULER_MLFQ
+      update_mlfq_ticks();
+    #endif
   }
 
   // ask for the next timer interrupt. this also clears
